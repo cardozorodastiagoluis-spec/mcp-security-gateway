@@ -1,0 +1,141 @@
+# MCP Security & Audit Gateway - strict profile v2.1
+# Tool names are matched exactly (case-sensitive).
+# Rules are evaluated against normalized variants (URL/Base64/hex/SQL comments).
+
+[gateway]
+fail_closed = true
+max_argument_bytes = 65536
+max_response_bytes = 1048576
+hot_reload_secs = 2
+log_format = "text"
+allow_batch = false
+# enforcement_mode = "strict"  # strict | junior_test | monitor_all
+# grace_failures_per_session = 5
+# hard_block_severities = ["critical"]
+# Pin the policy file from outside the agent-writable directory:
+# MCP_GATEWAY_POLICY_SHA256=<sha256> mcp-gateway run ...
+# or: mcp-gateway run --policy-sha256 <sha256> ...
+
+[allowlist]
+tools = ["read_file", "list_files", "db_query", "http_get", "search_docs", "deploy"]
+
+[blocklist]
+tools = ["run_shell", "delete_all", "drop_database", "write_file"]
+argument_keys = [
+  "password",
+  "passwd",
+  "secret",
+  "token",
+  "api_key",
+  "apikey",
+  "authorization",
+  "private_key",
+  "access_key",
+  "client_secret",
+]
+
+[[rules]]
+name = "sql_injection"
+description = "SQL injection and dangerous statements"
+pattern = '(?i)(\b(drop|alter|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b|\binsert\s+into\b|\bupdate\s+\w+\s+set\b|\bgrant\b|\bexec(ute)?\b|\bxp_cmdshell\b|\bpg_sleep\b|\bload_file\b|\binto\s+outfile\b|\binformation_schema\b|\bunion\s+(all\s+)?select\b|;\s*(drop|delete|update|insert|grant|exec)\b|\bor\s+1\s*=\s*1\b)'
+targets = ["arguments"]
+tools = ["db_query"]
+severity = "critical"
+action = "deny"
+
+[[rules]]
+name = "sensitive_path"
+description = "Access to forbidden filesystem paths"
+pattern = '(?i)(/etc/(passwd|shadow|sudoers|hosts|hostname|resolv\.conf)|/proc/self(/environ|/cmdline)?|\.ssh/id_(rsa|dsa|ecdsa|ed25519)|\.aws/credentials|\.kube/config|\.docker/config\.json|\.git-credentials|c:\\windows\\system32)'
+targets = ["arguments"]
+severity = "high"
+action = "deny"
+
+[[rules]]
+name = "shell_metacharacters"
+description = "Shell command chaining or substitution"
+pattern = '(\|\||&&|\$\(|\bnc\s+-e\b)'
+targets = ["arguments"]
+tools = ["run_shell", "shell", "exec", "bash", "cmd"]
+severity = "high"
+action = "deny"
+
+[[rules]]
+name = "path_traversal"
+description = "Relative path traversal sequences"
+pattern = '(\.\./|\.\.\\)'
+targets = ["arguments"]
+severity = "high"
+action = "deny"
+
+[[rules]]
+name = "sql_write_monitor"
+description = "Monitor SQL DDL attempts without blocking"
+pattern = '(?i)\bcreate\s+table\b|\bdrop\s+schema\b'
+targets = ["arguments"]
+tools = ["db_query"]
+severity = "medium"
+action = "monitor"
+
+[limits]
+default_per_minute = 60
+max_per_session = 1000
+tools = { db_query = 10, http_get = 30 }
+
+[ssrf]
+enabled = true
+require_https = true
+allowed_domains = []
+blocked_ports = [22, 23, 25, 445, 1433, 3306, 5432, 6379, 27017]
+allow_private = false
+tools = ["http_get", "http_request", "fetch", "web_fetch", "curl"]
+# Residual: the gateway validates the initial URL and resolved IPs. Redirects
+# and DNS rebinding must be closed by the MCP server (disable redirects / pin
+# the validated IP) or by an egress proxy.
+
+[paths]
+allowed_roots = []
+block_sensitive = true
+
+[dlp]
+enabled = true
+mode = "redact"
+block_on_secret = false
+redact_keys = true
+patterns = [
+  "openai",
+  "openai_project",
+  "anthropic",
+  "aws",
+  "github",
+  "gitlab",
+  "slack",
+  "google",
+  "stripe",
+  "private_key",
+  "jwt",
+  "bearer",
+  "generic",
+  "hf",
+  "npm",
+]
+min_entropy = 4.5
+
+[approval]
+enabled = true
+tools = ["deploy"]
+timeout_secs = 300
+dir = "approvals"
+
+[audit]
+max_bytes = 10485760
+max_files = 5
+
+# [notify]
+# enabled = false
+# provider = "discord"          # discord | slack | telegram
+# webhook_url_env = "MCP_GATEWAY_NOTIFY_URL"
+# min_severity = "medium"       # low | medium | high | critical
+# notify_on_approval = true
+# timeout_ms = 1500
+# For Telegram also set: MCP_GATEWAY_NOTIFY_CHAT_ID

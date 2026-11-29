@@ -1,0 +1,8 @@
+/target
+/audit.jsonl
+/audit-test.jsonl
+/audit-tamper.jsonl
+/approvals/
+*.log
+Thumbs.db
+.DS_Store

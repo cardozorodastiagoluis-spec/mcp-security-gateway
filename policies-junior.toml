@@ -1,0 +1,50 @@
+# Test-only profile for junior_test enforcement.
+[gateway]
+fail_closed = true
+enforcement_mode = "junior_test"
+grace_failures_per_session = 1
+hard_block_severities = ["critical"]
+allow_batch = false
+log_format = "text"
+
+[allowlist]
+tools = ["read_file", "db_query"]
+
+[blocklist]
+tools = ["run_shell"]
+argument_keys = ["password"]
+
+[[rules]]
+name = "medium_test"
+description = "Medium test rule"
+pattern = 'TRIGGER_MEDIUM'
+targets = ["arguments"]
+tools = ["db_query"]
+severity = "medium"
+action = "deny"
+
+[[rules]]
+name = "critical_test"
+description = "Critical test rule"
+pattern = 'TRIGGER_CRITICAL'
+targets = ["arguments"]
+tools = ["db_query"]
+severity = "critical"
+action = "deny"
+
+[limits]
+default_per_minute = 100
+max_per_session = 1000
+
+[dlp]
+enabled = false
+
+[approval]
+enabled = false
+
+[audit]
+max_bytes = 10485760
+max_files = 5
+
+[notify]
+enabled = false
