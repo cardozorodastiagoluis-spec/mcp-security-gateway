@@ -1,101 +1,83 @@
-# MCP Security & Audit Gateway v2.3
+# MCP Security & Audit Gateway
 
-Proxy de seguridad local para agentes de IA y servidores MCP. Intercepta
-JSON-RPC 2.0 por `stdio`, aplica defensa en profundidad y registra cada
-decisión en una auditoría con cadena SHA-256.
+Proxy de seguridad local para servidores MCP. Se coloca entre el cliente MCP y
+el servidor, intercepta JSON-RPC 2.0 por `stdio`, decide si cada `tools/call`
+pasa o se bloquea, y registra todas las decisiones en una auditoría con cadena
+SHA-256.
+
+No es un servidor central: corre en la misma máquina que el cliente MCP.
 
 ## Qué protege
 
 - Allowlist / blocklist de herramientas.
 - Argument keys prohibidos y búsqueda recursiva en JSON anidado.
-- Reglas regex con severidad, targets y **ámbito por herramienta**.
+- Reglas regex con severidad, targets y ámbito por herramienta.
 - Modo `monitor` para medir falsos positivos sin bloquear.
 - Detección de secretos: OpenAI, Anthropic, AWS, GitHub, GitLab, Slack,
   Google, Stripe, Hugging Face, npm, JWT, private keys, bearer, entropía.
-- **SSRF**: HTTPS obligatorio, dominios permitidos, puertos bloqueados,
+- SSRF: HTTPS obligatorio, dominios permitidos, puertos bloqueados,
   credenciales en URL, canonicalización de IPs decimal/hex/octal/IPv4-mapped
-  y validación sobre la **IP resuelta**.
-- **Path policy**: normalización URL/Base64/hex/NFKC, `..`, `%2e%2e%2f`,
+  y validación sobre la IP resuelta.
+- Path policy: normalización URL/Base64/hex/NFKC, `..`, `%2e%2e%2f`,
   `..%5c`, `/etc/passwd`, `/etc/hosts`, `.ssh`, `.aws`, `.kube`, `.docker`,
   `.git-credentials`, `.env`, `System32`, traversal Unicode.
-- **Allowlist de raíces** (`[paths] allowed_roots`).
+- Allowlist de raíces (`[paths] allowed_roots`).
 - Límites de tamaño y rate limiting por herramienta/sesión.
-- **Aprobación humana de un solo uso**: SHA-256 canónico de `tool + arguments`,
+- Aprobación humana de un solo uso: SHA-256 canónico de `tool + arguments`,
   caducidad y consumo atómico (`.consumed`).
-- **DLP de respuestas**: redacta o bloquea secretos; `redact_keys` redacta el
+- DLP de respuestas: redacta o bloquea secretos; `redact_keys` redacta el
   valor de claves JSON sensibles.
-- **Auditoría tamper-evident**: `seq`, `prev_hash`, `hash`, rotación y
+- Auditoría tamper-evident: `seq`, `prev_hash`, `hash`, rotación y
   `audit verify` sobre los archivos retenidos.
-- **Hot reload** de reglas/allowlist/blocklist/aprobación.
-- **Hash de política externo** por `--policy-sha256` o
+- Hot reload de reglas/allowlist/blocklist/aprobación.
+- Hash de política externo por `--policy-sha256` o
   `MCP_GATEWAY_POLICY_SHA256`.
-- **Batch rechazado por defecto** (`allow_batch=false`).
+- Batch rechazado por defecto (`allow_batch = false`).
 - Logs JSON para SIEM.
-- **Notificaciones externas no bloqueantes** a Discord/Slack/Telegram (worker
-  con canal acotado; si falla o tarda, el proxy sigue).
-- **Modos de enforcement**: `strict`, `junior_test` y `monitor_all`, con
-  gracia de fallos leves y bloqueo duro para severidades críticas.
+- Notificaciones externas no bloqueantes a Discord/Slack/Telegram (worker con
+  canal acotado; si falla o tarda, el proxy sigue).
+- Modos de enforcement: `strict`, `junior_test` y `monitor_all`, con gracia de
+  fallos leves y bloqueo duro para severidades críticas.
 
-## Límites / riesgos residuales
+## Requisitos
 
-- **Redirecciones HTTP**: el gateway valida la URL inicial; si el servidor MCP
-  sigue un 302 hacia una IP interna, el gateway no lo ve. Solución: desactivar
-  redirecciones en el servidor o usar egress proxy.
-- **DNS rebinding**: mitigado en el gateway (valida la IP resuelta), residual
-  en el servidor MCP (vuelve a resolver). Solución: egress proxy o conectar a
-  la IP validada.
-- **Symlinks / TOCTOU**: la normalización es léxica; usar volumen de solo
-  lectura, `allowed_roots` y `O_NOFOLLOW` en el servidor.
-- **Permisos**: `approvals/`, `policies.toml` y `audit.jsonl` deben tener ACL
-  de solo lectura para el usuario del agente.
-- **Regex**: es segunda capa; la defensa principal es allowlist + rol de BD de
-  solo lectura + egress proxy.
-- **Batch**: rechazado por defecto; si `allow_batch=true`, las respuestas batch
-  no pasan por DLP.
-- Solo **stdio**; SSE/HTTP aún no está implementado.
+- Windows 10/11 x86_64.
+- Rust 1.85 o superior: <https://rustup.rs>
+- Compilador MinGW-w64. La forma más simple es
+  [w64devkit](https://github.com/skeeto/w64devkit/releases) (no requiere
+  instalación, se descomprime y listo).
+- Python 3.9+ solo para el servidor de pruebas.
 
-## Estructura
-
-```text
-C:\Rust\mcp\
-├─ Cargo.toml
-├─ build.ps1
-├─ test.ps1
-├─ policies.toml
-├─ audit.jsonl
-├─ approvals/
-├─ examples/mock_mcp.py
-└─ src/
-   ├─ main.rs
-   ├─ cli.rs
-   ├─ config.rs
-   ├─ jsonrpc.rs
-   ├─ audit.rs
-   ├─ approval.rs
-   ├─ ratelimit.rs
-   ├─ dlp.rs
-   ├─ ssrf.rs
-   ├─ policy/
-   │  ├─ engine.rs
-   │  ├─ paths.rs
-   │  ├─ secrets.rs
-   │  └─ store.rs
-   ├─ transport/{mod.rs,stdio.rs}
-   └─ proxy.rs
-```
-
-## Build
+Instalar el target GNU de Rust:
 
 ```powershell
-cd C:\Rust\mcp
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+rustup default stable-x86_64-pc-windows-gnu
 ```
 
-Binario: `target\release\mcp-gateway.exe` (~5,5 MB).
+## Instalación
 
-`build.ps1` usa w64devkit (`dlltool`, `as`, `gcc`, `crtbegin.o`,
-`libgcc_eh.a`) y `-C link-self-contained=no` para que los build scripts de
-`ureq`/`ring` enlacen sin mezclar crt2 de rustup con libs de MinGW.
+```powershell
+git clone https://github.com/cardozorodastiagoluis-spec/mcp-security-gateway.git
+cd mcp-security-gateway
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+`build.ps1` busca w64devkit en el PATH y en `C:\Rust\tools\w64devkit\w64devkit`,
+`C:\w64devkit` y `%LOCALAPPDATA%\w64devkit`. Si no lo encuentra, usa el
+toolchain GNU de rustup.
+
+El binario queda en:
+
+```text
+target\release\mcp-gateway.exe
+```
+
+Para instalarlo en un PATH propio:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\mcp-gateway" | Out-Null
+Copy-Item .\target\release\mcp-gateway.exe "$env:LOCALAPPDATA\mcp-gateway\" -Force
+```
 
 ## Uso
 
@@ -116,7 +98,16 @@ Binario: `target\release\mcp-gateway.exe` (~5,5 MB).
 .\target\release\mcp-gateway.exe policy init --profile strict --output policies.toml
 ```
 
-## Configuración clave
+Ejemplo con un cliente MCP real:
+
+```powershell
+.\target\release\mcp-gateway.exe run `
+  --policies .\policies.toml `
+  --audit .\audit.jsonl `
+  -- npx -y @modelcontextprotocol/server-filesystem C:\srv\files
+```
+
+## Configuración
 
 ```toml
 [gateway]
@@ -151,6 +142,10 @@ redact_keys = true
 min_entropy = 4.5
 ```
 
+La URL del webhook nunca se escribe en `policies.toml`: se lee de la variable
+de entorno indicada en `webhook_url_env`. Para Telegram se añade además
+`MCP_GATEWAY_NOTIFY_CHAT_ID`.
+
 Hash de política (desde fuera del directorio del agente):
 
 ```powershell
@@ -161,8 +156,8 @@ $env:MCP_GATEWAY_POLICY_SHA256 = (Get-FileHash .\policies.toml -Algorithm SHA256
 ## Pruebas
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\test-unit.ps1
+powershell -ExecutionPolicy Bypass -File .\test.ps1
+powershell -ExecutionPolicy Bypass -File .\test-unit.ps1
 ```
 
 - Integración: 26 PASS (ALLOW, blocklist, SQLi, rutas, DLP, SSRF, traversal
@@ -174,13 +169,57 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test-unit.ps1
 `policies-junior.toml` es un perfil de prueba aparte; `policies.toml` sigue
 siendo strict y no cambia su comportamiento.
 
-## Despliegue
+## Estructura
 
-- **Hoy**: local sidecar en la máquina del cliente MCP.
-- **Empresas**: paquete por estación o sidecar on-prem.
-- **Futuro**: SSE/HTTP + mTLS/OAuth + egress proxy.
+```text
+.
+├─ Cargo.toml
+├─ Cargo.lock
+├─ build.ps1
+├─ test.ps1
+├─ test-unit.ps1
+├─ policies.toml
+├─ policies-junior.toml
+├─ examples/mock_mcp.py
+└─ src/
+   ├─ main.rs
+   ├─ cli.rs
+   ├─ config.rs
+   ├─ jsonrpc.rs
+   ├─ audit.rs
+   ├─ approval.rs
+   ├─ ratelimit.rs
+   ├─ dlp.rs
+   ├─ ssrf.rs
+   ├─ notify.rs
+   ├─ enforcement.rs
+   ├─ policy/
+   │  ├─ engine.rs
+   │  ├─ paths.rs
+   │  ├─ secrets.rs
+   │  └─ store.rs
+   ├─ transport/{mod.rs,stdio.rs}
+   └─ proxy.rs
+```
 
-## EGM
+## Límites y riesgos residuales
 
-Instalado en `C:\Rust\egm-opencode` con `opencode-egm.ps1`; adaptador
-experimental V1, se carga como config de proyecto en V2.
+- Redirecciones HTTP: el gateway valida la URL inicial; si el servidor MCP
+  sigue un 302 hacia una IP interna, el gateway no lo ve. Solución: desactivar
+  redirecciones en el servidor o usar egress proxy.
+- DNS rebinding: mitigado en el gateway (valida la IP resuelta), residual en
+  el servidor MCP (vuelve a resolver). Solución: egress proxy o conectar a la
+  IP validada.
+- Symlinks / TOCTOU: la normalización es léxica; usar volumen de solo
+  lectura, `allowed_roots` y `O_NOFOLLOW` en el servidor.
+- Permisos: `approvals/`, `policies.toml` y `audit.jsonl` deben tener ACL de
+  solo lectura para el usuario del agente.
+- Regex: es segunda capa; la defensa principal es allowlist + rol de BD de
+  solo lectura + egress proxy.
+- Batch: rechazado por defecto; si `allow_batch = true`, las respuestas batch
+  no pasan por DLP.
+- Solo stdio; SSE/HTTP aún no está implementado.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).
